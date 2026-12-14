@@ -1485,7 +1485,7 @@ GAMES.croquis = {
   ],
   create(ids, set, ctx) {
     const pool = set.theme === 'techno' ? WORDS_TECHNO : set.theme === 'classique' ? WORDS_CLASSIQUE : WORDS_CLASSIQUE.concat(WORDS_TECHNO);
-    const gs = { ids: ids.slice(), order: ids.slice(), set, pool: shuffle(pool), round: 1, ti: -1, t: 0, scores: Object.fromEntries(ids.map(i => [i, 0])), chat: [], mid: 0, ops: [], byId: {}, lastMsg: {},
+    const gs = { ids: ids.slice(), order: ids.slice(), set, pool: shuffle(pool), round: 1, ti: -1, t: 0, scores: Object.fromEntries(ids.map(i => [i, 0])), chat: [], mid: 0, ops: [], byId: {}, lastMsg: {}, mute: {},
       turnsMax: set.max === 'all' ? Infinity : set.max };
     this.next(gs, ctx);
     return gs;
@@ -1548,13 +1548,21 @@ GAMES.croquis = {
       case 'clear': if (dr && gs.phase === 'draw' && gs.ops.length < 4000) { const op = { k: 'clr' }; gs.ops.push(op); ctx.ev({ k: 'op', op }, pid); } break;
       case 'op': { if (!dr || gs.phase !== 'draw' || gs.ops.length >= 4000) return; const op = validOp(a.o); if (!op) return; gs.ops.push(op); if (op.id) gs.byId[op.id] = op; ctx.ev({ k: 'op', op }, pid); break; }
       case 'skip': if (ctx.isHost(pid) && (gs.phase === 'choose' || gs.phase === 'draw')) this.endTurn(gs, ctx, true); break;
+      case 'mute': { // le chef du salon coupe ou rend la parole à un joueur
+        if (!ctx.isHost(pid) || typeof a.id !== 'string' || !gs.ids.includes(a.id) || ctx.isHost(a.id)) return;
+        gs.mute = gs.mute || {};
+        if (a.on) { gs.mute[a.id] = 1; this.sys(gs, 'Le chef du salon t’a mis en sourdine : tes messages ne s’affichent plus, mais tu peux toujours trouver le mot.', 'near', a.id); }
+        else { delete gs.mute[a.id]; this.sys(gs, 'Le chef du salon t’a rendu la parole.', 'near', a.id); }
+        break;
+      }
       case 'msg': {
         const x = String(a.x || '').trim().slice(0, 80); if (!x) return;
         const now = Date.now(); if (now - (gs.lastMsg[pid] || 0) < 600) return; gs.lastMsg[pid] = now;
         if (isRude(x)) { this.sys(gs, 'Message bloqué : reste correct.', 'near', pid); return; }
+        if (gs.mute && gs.mute[pid] && gs.phase !== 'draw') { this.sys(gs, 'Tu es en sourdine : tes messages ne s’affichent pas.', 'near', pid); return; }
         if (gs.phase === 'draw') {
           if (dr) return;
-          if (gs.guessed[pid] != null) { this.sys(gs, x, 'g', 'g', pid); return; }
+          if (gs.guessed[pid] != null) { if (gs.mute && gs.mute[pid]) { this.sys(gs, 'Tu es en sourdine : tes messages ne s’affichent pas.', 'near', pid); return; } this.sys(gs, x, 'g', 'g', pid); return; }
           const g = letters(x), w = letters(gs.word);
           if (g === w) {
             const rem = Math.max(0, (gs.end - Date.now()) / gs.dur);
@@ -1567,6 +1575,7 @@ GAMES.croquis = {
             if (need.every(id => gs.guessed[id] != null)) this.endTurn(gs, ctx);
             return;
           }
+          if (gs.mute && gs.mute[pid]) { this.sys(gs, 'Tu es en sourdine : seul un mot juste compte, rien ne s’affiche.', 'near', pid); return; }
           if (w.length >= 3 && g.includes(w)) { this.sys(gs, 'Ton message contient le mot : il reste caché.', 'near', pid); return; }
           if (w.length >= 4 && lev(g, w) <= (w.length > 7 ? 2 : 1)) { this.sys(gs, x, 'm', 'all', pid); this.sys(gs, '« ' + x + ' » : tu y es presque !', 'near', pid); return; }
         }
@@ -1597,7 +1606,7 @@ GAMES.croquis = {
       word: show ? gs.word : null, mask: gs.word && !show ? this.mask(gs) : null,
       end: gs.end, dur: gs.dur, guessed: Object.keys(gs.guessed), scores: gs.scores, turnPts: gs.phase === 'reveal' ? gs.turnPts : null,
       chat: gs.chat.filter(m => m.vis === 'all' || m.vis === pid || (m.vis === 'g' && (found || dr))).slice(-40).map(m => ({ i: m.i, k: m.k, x: m.x, f: m.f })),
-      ids: gs.ids
+      ids: gs.ids, chef: ctx.isHost(pid), muets: Object.keys(gs.mute || {}), hostIds: gs.ids.filter(id => ctx.isHost(id))
     };
   },
   onEv(e) {
@@ -1644,7 +1653,7 @@ GAMES.croquis = {
     if (ov.dataset.k !== ok) { ov.dataset.k = ok; ov.innerHTML = oh; }
     ov.hidden = !oh;
     const ps = v.ids.map(id => ({ id, s: v.scores[id] || 0 })).sort((a, b) => b.s - a.s);
-    $('#cqPlayers').innerHTML = ps.map(({ id, s }) => { const p = pl(id); const g = v.guessed.includes(id); return `<div class="pl ${p.on ? '' : 'off'}" style="${g ? 'background:#c9f2d8' : ''}">${avatar(p)}<span class="nm">${esc(p.name)}${id === v.drawer ? ' · <b>dessine</b>' : ''}</span><span class="pts">${s}</span></div>`; }).join('');
+    $('#cqPlayers').innerHTML = ps.map(({ id, s }) => { const p = pl(id); const g = v.guessed.includes(id); return `<div class="pl ${p.on ? '' : 'off'}" style="${g ? 'background:#c9f2d8' : ''}">${avatar(p)}<span class="nm">${esc(p.name)}${id === v.drawer ? ' · <b>dessine</b>' : ''}${v.muets.includes(id) ? ' · <span class="muted">en sourdine</span>' : ''}</span>${v.chef && !v.hostIds.includes(id) ? `<button class="btn small ${v.muets.includes(id) ? 'danger' : ''}" data-act="cq-mute" data-id="${esc(id)}" data-on="${v.muets.includes(id) ? 0 : 1}" title="${v.muets.includes(id) ? 'Rendre la parole' : 'Mettre en sourdine'}">${v.muets.includes(id) ? 'Muet' : 'Muter'}</button>` : ''}<span class="pts">${s}</span></div>`; }).join('');
     const ms = $('#cqMsgs'), last = v.chat.length ? v.chat[v.chat.length - 1].i : 0;
     if (ms.dataset.k !== String(last)) {
       ms.dataset.k = last;
@@ -1657,7 +1666,7 @@ GAMES.croquis = {
     if (S.screen) $('#cqForm').hidden = true;
     inp.placeholder = dis ? 'Tu dessines : pas de chat !' : v.found ? 'Trouvé ! Discute avec les gagnants…' : 'Ta proposition…';
   },
-  click(a, b) { if (a === 'cq-pick') act({ a: 'pick', i: +b.dataset.i }); else if (a === 'cq-skip') act({ a: 'skip' }); }
+  click(a, b) { if (a === 'cq-pick') act({ a: 'pick', i: +b.dataset.i }); else if (a === 'cq-skip') act({ a: 'skip' }); else if (a === 'cq-mute') act({ a: 'mute', id: b.dataset.id, on: b.dataset.on === '1' }); }
 };
 
 /* ---------- 2. GRIBOUILLIS EN CHAÎNE ---------- */
