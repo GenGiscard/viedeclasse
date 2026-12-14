@@ -2225,8 +2225,8 @@ GAMES.quiz = {
 /* ---------- 5. PETIT BAC ---------- */
 GAMES.bac = {
   name: 'Petit Bac', color: '#ff8a1f', min: 1,
-  desc: 'Une lettre, des catégories, la classe vote.',
-  rules: 'Trouve un mot par catégorie qui commence par la lettre. Ensuite, tout le monde vote : 10 points pour une réponse unique, 5 si quelqu’un a la même.',
+  desc: 'Une lettre, des catégories, le chef du salon valide.',
+  rules: 'Trouve un mot par catégorie qui commence par la lettre. Ensuite, le chef du salon valide ou refuse chaque réponse : 10 points pour une réponse unique, 5 si quelqu’un a la même.',
   settings: [
     { k: 'rounds', label: 'Manches', opts: [[1, '1'], [2, '2'], [3, '3'], [5, '5']], def: 3 },
     { k: 'time', label: 'Temps', opts: [[60, '60 s'], [90, '90 s'], [120, '120 s'], [180, '180 s']], def: 120 },
@@ -2256,14 +2256,12 @@ GAMES.bac = {
       return [...m.values()].sort((a, b) => a.v.localeCompare(b.v, 'fr'));
     });
   },
-  startVote(gs, ci) { gs.phase = 'vote'; gs.ci = ci; gs.ready = {}; gs.dur = 45000; gs.end = Date.now() + gs.dur; },
+  startVote(gs, ci) { gs.phase = 'vote'; gs.ci = ci; gs.ready = {}; gs.dur = 60000; gs.end = Date.now() + gs.dur; },
   scoreRound(gs, ctx) {
     gs.rp = Object.fromEntries(gs.ids.map(i => [i, 0]));
-    const voters = ctx.online(gs.ids).length;
+    // seul le chef du salon décide : une réponse refusée par lui ne compte pas
     gs.groups.forEach(cat => cat.forEach(g => {
-      const rej = Object.keys(g.rej).length;
-      const elig = Math.max(1, voters - g.ids.length);
-      g.final = g.ok && !(rej * 2 > elig);
+      g.final = g.ok && !g.refus;
       if (g.final) for (const id of g.ids) gs.rp[id] += g.ids.length === 1 ? 10 : 5;
     }));
     for (const id in gs.rp) gs.scores[id] = (gs.scores[id] || 0) + gs.rp[id];
@@ -2276,8 +2274,8 @@ GAMES.bac = {
       if (gs.cats.every((_, i) => this.valid(gs, v[i] || ''))) { gs.stopBy = pid; gs.end = Math.min(gs.end, Date.now() + 5000); }
     } else if (a.a === 'vote' && gs.phase === 'vote') {
       const g = gs.groups[gs.ci][a.g | 0];
-      if (g && g.ok && !g.ids.includes(pid)) { if (a.x) g.rej[pid] = 1; else delete g.rej[pid]; }
-    } else if (a.a === 'ready' && gs.phase === 'vote') gs.ready[pid] = 1;
+      if (g && g.ok && ctx.isHost(pid)) g.refus = !!a.x;
+    }
     else if (a.a === 'next' && ctx.isHost(pid)) {
       if (gs.phase === 'vote') this.advance(gs, ctx);
       else if (gs.phase === 'scores') { if (gs.round >= gs.set.rounds) ctx.finish(gs, gs.scores); else this.startRound(gs); }
@@ -2287,10 +2285,7 @@ GAMES.bac = {
   tick(gs, now, ctx) {
     if (gs.phase === 'play' && now >= gs.end) { gs.phase = 'collect'; gs.end = now + 1800; gs.dur = 1800; return true; }
     if (gs.phase === 'collect' && now >= gs.end) { this.buildGroups(gs); this.startVote(gs, 0); return true; }
-    if (gs.phase === 'vote') {
-      const on = ctx.online(gs.ids);
-      if ((on.length && on.every(id => gs.ready[id])) || now >= gs.end) { this.advance(gs, ctx); return true; }
-    }
+    if (gs.phase === 'vote' && now >= gs.end) { this.advance(gs, ctx); return true; }
     return false;
   },
   join(gs, pid) { gs.ids.push(pid); gs.scores[pid] = 0; },
@@ -2298,9 +2293,8 @@ GAMES.bac = {
     const v = { phase: gs.phase, round: gs.round, rounds: gs.set.rounds, letter: gs.letter, cats: gs.cats, end: gs.end, dur: gs.dur };
     if (gs.phase === 'play' || gs.phase === 'collect') { v.stopBy = gs.stopBy; v.mine = gs.ans[pid] || null; }
     if (gs.phase === 'vote') {
-      const on = ctx.online(gs.ids);
-      v.ci = gs.ci; v.cat = gs.cats[gs.ci]; v.ready = !!gs.ready[pid]; v.nready = on.filter(id => gs.ready[id]).length; v.total = on.length;
-      v.groups = gs.groups[gs.ci].map(g => ({ v: g.v, ids: g.ids, ok: g.ok, rej: Object.keys(g.rej).length, me: !!g.rej[pid], own: g.ids.includes(pid) }));
+      v.ci = gs.ci; v.cat = gs.cats[gs.ci]; v.chef = ctx.isHost(pid);
+      v.groups = gs.groups[gs.ci].map(g => ({ v: g.v, ids: g.ids, ok: g.ok, refus: !!g.refus, own: g.ids.includes(pid) }));
     }
     if (gs.phase === 'scores') {
       v.rows = gs.ids.map(id => ({ id, rp: gs.rp[id] || 0, tot: gs.scores[id] || 0 })).sort((a, b) => b.tot - a.tot);
@@ -2330,15 +2324,14 @@ GAMES.bac = {
     }
     if (v.phase === 'vote') {
       scr('bac-v' + v.round + '-' + v.ci, `
-        <div class="ghead"><div class="bletter">${esc(v.letter)}</div><div class="grow"><span class="tag">Vote ${v.ci + 1}/${v.cats.length}</span><h2 style="margin-top:6px">${esc(v.cat)}</h2><p class="muted" style="margin:4px 0 0">${S.screen ? 'Votez sur vos téléphones : une réponse refusée par la majorité ne compte pas.' : 'Touche « Refuser » si une réponse ne va pas.'}</p></div>${timerEl()}</div>
+        <div class="ghead"><div class="bletter">${esc(v.letter)}</div><div class="grow"><span class="tag">Validation ${v.ci + 1}/${v.cats.length}</span><h2 style="margin-top:6px">${esc(v.cat)}</h2><p class="muted" style="margin:4px 0 0" id="bacConsigne"></p></div>${timerEl()}</div>
         <div class="col" id="bacGroups" style="max-width:760px;margin:12px auto"></div>
-        <div class="row" style="justify-content:center;gap:12px"><span class="muted" id="bacReady"></span>${S.screen ? '' : '<button class="btn go big" data-act="bac-ready" id="bacReadyBtn">C’est bon pour moi</button>'}${hostBtn('bac-next', 'Catégorie suivante', '')}</div>`);
-      $('#bacGroups').innerHTML = v.groups.length ? v.groups.map((g, i) => `<div class="vgroup ${!g.ok || g.rej * 2 > Math.max(1, v.total - g.ids.length) ? 'no' : ''}">
+        <div class="row" style="justify-content:center;gap:12px">${hostBtn('bac-next', 'Catégorie suivante', '')}</div>`);
+      $('#bacConsigne').textContent = v.chef ? 'Tu es le chef du salon : refuse les réponses qui ne vont pas, puis passe à la suite.' : 'Le chef du salon valide ou refuse chaque réponse.';
+      $('#bacGroups').innerHTML = v.groups.length ? v.groups.map((g, i) => `<div class="vgroup ${!g.ok || g.refus ? 'no' : ''}">
           <span class="v">${esc(g.v)}<br><span class="muted" style="font-size:.82rem;font-weight:500">${g.ids.map(pnm).join(', ')}</span></span>
-          ${!g.ok ? '<span class="tag" style="background:#ffd0d1">Mauvaise lettre</span>' : `<span class="muted" style="font-size:.85rem">${g.rej} refus</span>${S.screen ? '' : g.own ? '<span class="tag" style="background:#dfe6f5">Ta réponse</span>' : `<button class="btn small ${g.me ? 'danger' : ''}" data-act="bac-vote" data-g="${i}" data-x="${g.me ? 0 : 1}">${g.me ? 'Refusé' : 'Refuser'}</button>`}`}
+          ${!g.ok ? '<span class="tag" style="background:#ffd0d1">Mauvaise lettre</span>' : v.chef ? `<button class="btn small ${g.refus ? 'danger' : ''}" data-act="bac-vote" data-g="${i}" data-x="${g.refus ? 0 : 1}">${g.refus ? 'Refusée' : 'Refuser'}</button>` : `<span class="tag" style="background:${g.refus ? '#ffd0d1' : '#c9f2d8'}">${g.refus ? 'Refusée' : 'Acceptée'}</span>`}
         </div>`).join('') : '<p class="muted center">Personne n’a répondu dans cette catégorie.</p>';
-      $('#bacReady').textContent = `${v.nready}/${v.total} prêts`;
-      const rb = $('#bacReadyBtn'); rb.disabled = v.ready; rb.textContent = v.ready ? 'En attente des autres' : 'C’est bon pour moi';
       return;
     }
     if (v.phase === 'scores') {
@@ -2353,7 +2346,6 @@ GAMES.bac = {
   click(a, b) {
     if (a === 'bac-stop') { this.sendAns(); setTimeout(() => act({ a: 'stop' }), 50); }
     else if (a === 'bac-vote') act({ a: 'vote', g: +b.dataset.g, x: b.dataset.x === '1' });
-    else if (a === 'bac-ready') act({ a: 'ready' });
     else if (a === 'bac-next') act({ a: 'next' });
   }
 };
