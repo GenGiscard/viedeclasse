@@ -192,13 +192,12 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .board-mini{display:flex;flex-direction:column;gap:5px}
 
 /* bombe */
-.bomb{width:min(230px,58vw);aspect-ratio:1;margin:0 auto;position:relative;display:grid;place-items:center}
-.bomb .body{width:84%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 35% 30%, #4b5675, var(--ink) 60%);border:3px solid #000;display:grid;place-items:center;color:#fff;animation:tick 1s infinite}
-.bomb .syl{font-family:var(--f-display);font-weight:800;font-size:clamp(2.4rem,9vw,3.6rem);letter-spacing:.06em;text-transform:uppercase;background:#fff;color:var(--ink);padding:0 14px;border-radius:12px;border:3px solid #000}
-.bomb .fuse{position:absolute;top:2%;right:14%;width:22%;height:22%;border-top:6px solid #8a6d3b;border-right:6px solid #8a6d3b;border-radius:0 60% 0 0}
-.bomb .spark{position:absolute;top:-1%;right:9%;width:18px;height:18px;border-radius:50%;background:var(--yellow);box-shadow:0 0 14px 6px var(--orange);animation:spark .25s infinite alternate}
-@keyframes tick{50%{transform:scale(1.04)}}
-@keyframes spark{to{transform:scale(1.5);opacity:.7}}
+.bomb{width:min(260px,62vw);aspect-ratio:1;margin:0 auto;position:relative;--shk:0px}
+.bomb svg{width:100%;height:100%;overflow:visible;display:block}
+.bomb .bwrap{position:absolute;inset:0;animation:shake .12s infinite alternate}
+.bomb .syl{position:absolute;left:47.5%;top:57.5%;transform:translate(-50%,-50%);font-family:var(--f-display);font-weight:800;font-size:clamp(2.2rem,8.5vw,3.4rem);letter-spacing:.06em;text-transform:uppercase;background:#fff;color:var(--ink);padding:0 14px;border-radius:12px;border:3px solid #000;box-shadow:0 3px 0 #000;white-space:nowrap}
+@keyframes shake{from{transform:translate(calc(var(--shk) * -1),0) rotate(calc(var(--shk) * -.4deg))}to{transform:translate(var(--shk),calc(var(--shk) * .5)) rotate(calc(var(--shk) * .4deg))}}
+@keyframes spark{to{transform:scale(1.4);opacity:.75}}
 .boom{animation:boom .7s}
 @keyframes boom{0%{transform:scale(1)}30%{transform:scale(1.5);filter:brightness(2)}100%{transform:scale(1)}}
 .ring{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:14px 0}
@@ -269,6 +268,14 @@ html.screen .lobby{grid-template-columns:minmax(400px,32%) 1fr}
 @media (max-width:520px){.bar .in > [data-act=copylink]{display:none}#modPanel .modgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .scrp.off{opacity:.4}
 /* modération hôte */
+#plDock{position:fixed;z-index:45;right:calc(14px + env(safe-area-inset-right,0px));top:calc(70px + env(safe-area-inset-top,0px));width:min(380px,calc(100vw - 28px));max-height:calc(100vh - 100px);overflow:auto;box-shadow:0 10px 30px rgba(0,0,0,.25);border-radius:16px}
+#plDock .plist{display:flex!important;flex-direction:column;gap:6px}
+#plDock .pl{display:flex;align-items:center;gap:8px}
+#plDock .pl .nm{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;line-height:1.2;gap:2px}
+#plDock .afk{white-space:nowrap}
+.afk{font-size:.72rem;font-weight:700;color:#fff;background:var(--red);border-radius:999px;padding:1px 8px}
+.afk.low{background:#f59e0b}.afk.off{background:#6b7280}
+.afkn{display:inline-block;min-width:18px;padding:0 5px;border-radius:999px;background:var(--red);color:#fff;font-size:.75rem;margin-left:4px}
 #modDock{position:fixed;z-index:40;right:calc(14px + env(safe-area-inset-right,0px));bottom:calc(14px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;align-items:flex-end;gap:10px;max-width:calc(100vw - 28px)}
 #modPanel{width:min(460px,calc(100vw - 28px));max-height:min(72vh,720px);overflow-y:auto;padding:14px;order:-1}
 .modgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;margin-top:6px}
@@ -402,7 +409,7 @@ function peerOpts() {
 
 /* ===================== HÔTE ===================== */
 const Host = {
-  room: null, conns: new Map(), last: new Map(), banned: new Set(), gs: null, def: null, flushT: null, tickT: null,
+  room: null, conns: new Map(), last: new Map(), seen: new Map(), banned: new Set(), gs: null, def: null, flushT: null, tickT: null,
   init(code, screen) {
     this.room = { code, hostId: S.me.id, players: [], game: null, sel: 'croquis', settings: {}, screen: !!screen, adminId: null };
     for (const k in GAMES) this.room.settings[k] = defaultSettings(k);
@@ -467,6 +474,7 @@ const Host = {
   receive(pid, m) {
     if (m.t !== 'act' || !m.a || typeof m.a !== 'object') return;
     const a = m.a;
+    this.seen.set(pid, Date.now());
     if (a.lobby) { this.lobbyAct(pid, a); return; }
     if (this.gs && (this.gs.ids.includes(pid) || (this.priv(pid) && PRIV_ACTS.has(a.a)))) {
       try { this.def.action(this.gs, pid, a, this.ctx); } catch (e) { console.error(e); }
@@ -517,6 +525,7 @@ const Host = {
     const set = JSON.parse(JSON.stringify(R.settings[R.sel]));
     this.gs = def.create(shuffle(ids), set, this.ctx);
     this.gs.awarded = false;
+    { const t = Date.now(); ids.forEach(i => this.seen.set(i, t)); }
     this.ev({ k: 'reset' });
     this.dirty();
   },
@@ -531,6 +540,7 @@ const Host = {
   },
   tick() {
     if (!this.gs) return;
+    if (Date.now() - (this.idleT || 0) > 20000) { this.idleT = Date.now(); this.dirty(); }
     let ch = false;
     try { ch = this.def.tick(this.gs, Date.now(), this.ctx); } catch (e) { console.error(e); }
     if (ch) this.dirty();
@@ -539,7 +549,8 @@ const Host = {
   lobbyView() {
     const R = this.room;
     return { code: R.code, hostId: R.hostId, screen: R.screen, adminId: R.adminId, game: R.game, sel: R.sel, settings: R.settings[R.sel],
-      players: R.players.map(p => ({ id: p.id, name: p.name, color: p.color, score: p.score, on: p.on })) };
+      players: R.players.map(p => ({ id: p.id, name: p.name, color: p.color, score: p.score, on: p.on,
+        idle: this.gs && this.gs.ids.includes(p.id) && p.id !== R.hostId ? Math.floor((Date.now() - (this.seen.get(p.id) || Date.now())) / 60000) : 0 })) };
   },
   flush() {
     const l = this.lobbyView();
@@ -732,6 +743,7 @@ function render() {
   if (!S.lobby) { renderHome(); return; }
   if (!$('#stage')) { app.innerHTML = `<header class="bar"><div class="in" id="barin"></div></header><main class="wrap" id="stage"></main>`; S.screenKey = null; }
   renderBar();
+  renderPlDock();
   const L = S.lobby;
   if (L.game && S.gv) {
     if (S.gv.phase === 'wait') { scr('wait', '<div class="wait"><h2 class="dots">Préparation</h2></div>'); return; }
@@ -741,16 +753,35 @@ function render() {
     g.render(S.gv);
   } else renderLobby();
 }
+function renderPlDock() {
+  const L = S.lobby;
+  let d = document.getElementById('plDock');
+  if (!S.plOpen || !L || !L.game || !canAdmin()) { if (d) d.remove(); if (!L || !L.game) S.plOpen = false; return; }
+  if (!d) { d = document.createElement('div'); d.id = 'plDock'; document.body.appendChild(d); }
+  const ps = L.players.filter(p => p.id !== S.me.id && p.id !== L.hostId).sort((a, b) => (b.on ? 0 : 99) - (a.on ? 0 : 99) || b.idle - a.idle);
+  const row = p => {
+    const st = !p.on ? '<span class="afk off">déconnecté</span>' : p.idle >= 2 ? `<span class="afk">inactif ${p.idle} min</span>` : p.idle >= 1 ? `<span class="afk low">${p.idle} min</span>` : '';
+    const btn = S.plAsk === p.id
+      ? `<button class="btn small warn" data-act="pl-kick" data-id="${esc(p.id)}">Confirmer</button><button class="btn small ghost" data-act="pl-cancel">Non</button>`
+      : `<button class="btn small ghost" data-act="pl-kickask" data-id="${esc(p.id)}">Exclure</button>`;
+    return `<div class="pl ${p.on ? '' : 'off'}">${avatar(p)}<span class="nm">${esc(p.name)} ${st}</span>${btn}</div>`;
+  };
+  const html = `<div class="card col" style="gap:8px"><div class="row"><b class="grow">Joueurs de la partie</b><button class="btn small ghost" data-act="pl-open">Fermer</button></div>
+    <p class="muted" style="margin:0;font-size:.85rem">Inactif = aucune action depuis ce délai. Exclure retire le joueur de la partie et du salon.</p>
+    <div class="plist compact">${ps.length ? ps.map(row).join('') : '<p class="muted">Aucun autre joueur.</p>'}</div></div>`;
+  if (d.dataset.h !== html) { d.dataset.h = html; d.innerHTML = html; }
+}
 function renderBar() {
   const L = S.lobby, on = L.players.filter(p => p.on).length;
   const host = isHost(), adm = canAdmin();
-  const k = [L.code, on, L.game, host, adm, S.gv && S.gv.phase === 'end'].join('|');
+  const afk = L.game ? L.players.filter(p => p.id !== S.me.id && p.id !== L.hostId && (p.idle >= 2 || !p.on)).length : 0;
+  const k = [L.code, on, L.game, host, adm, S.gv && S.gv.phase === 'end', afk].join('|');
   const b = $('#barin'); if (b.dataset.k === k) return; b.dataset.k = k;
   b.innerHTML = `<div class="logo">Récré <b>Arcade</b></div>
     <span class="codechip" title="Code du salon">${esc(L.code)}</span>
     <button class="btn small" data-act="copylink">Copier le lien</button>
     <span class="grow" style="font-weight:600">${on} joueur${on > 1 ? 's' : ''}${L.game ? ' · ' + esc(GAMES[L.game].name) : ''}</span>
-    ${adm && L.game ? `<button class="btn small warn" data-act="stop">Retour au salon</button>` : ''}
+    ${adm && L.game ? `<button class="btn small" data-act="pl-open">Joueurs${afk ? ` <span class="afkn">${afk}</span>` : ''}</button><button class="btn small warn" data-act="stop">Retour au salon</button>` : ''}
     ${S.screen ? '<button class="btn small" data-act="fullscreen">Plein écran</button>' : ''}
     <button class="btn small" data-act="leave">${host ? 'Fermer le salon' : 'Quitter'}</button>`;
 }
@@ -884,6 +915,10 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
   const a = b.dataset.act;
   switch (a) {
+    case 'pl-open': S.plOpen = !S.plOpen; S.plAsk = null; render(); return;
+    case 'pl-kickask': S.plAsk = b.dataset.id; renderPlDock(); return;
+    case 'pl-cancel': S.plAsk = null; renderPlDock(); return;
+    case 'pl-kick': act({ lobby: 'kick', id: b.dataset.id }); S.plAsk = null; renderPlDock(); return;
     case 'color': S.me.color = b.dataset.c; store.set('ra-color', S.me.color); $$('.sw').forEach(x => x.classList.toggle('on', x === b)); return;
     case 'create': if (needName()) createRoom(false); return;
     case 'create-screen': S.me.name = S.me.name || 'Tableau'; createRoom(true); return;
@@ -1165,9 +1200,11 @@ document.addEventListener('keydown', e => {
 });
 
 /* ===================== DONNÉES ===================== */
-const WORDS_CLASSIQUE = `chat|chien|maison|soleil|voiture|arbre|pomme|banane|avion|bateau|train|vélo|fusée|étoile|lune|nuage|parapluie|fleur|papillon|abeille|araignée|serpent|poisson|requin|baleine|pieuvre|tortue|lapin|cheval|vache|cochon|mouton|poule|canard|girafe|éléphant|lion|tigre|singe|ours|pingouin|hibou|grenouille|escargot|crocodile|dinosaure|dragon|licorne|fantôme|sorcière|pirate|chevalier|roi|reine|château|pyramide|volcan|montagne|île|plage|désert|cactus|palmier|sapin|forêt|rivière|pont|phare|moulin|igloo|tente|feu de camp|bonhomme de neige|cadeau|gâteau|bougie|ballon|guitare|piano|tambour|trompette|micro|lunettes|montre|horloge|réveil|lampe|clé|porte|fenêtre|escalier|lit|chaise|table|canapé|baignoire|douche|brosse à dents|peigne|miroir|chaussure|chaussette|chapeau|casquette|écharpe|gant|pantalon|robe|cravate|sac à dos|valise|crayon|stylo|gomme|règle|ciseaux|cahier|livre|tableau|cartable|calculatrice|loupe|marteau|tournevis|scie|échelle|brouette|tracteur|camion|bus|moto|trottinette|skateboard|hélicoptère|sous-marin|parachute|montgolfière|ancre|carte au trésor|coffre|couronne|épée|bouclier|arc|cible|football|basket|tennis|piscine|ski|trophée|médaille|pizza|hamburger|frites|hot-dog|sandwich|croissant|baguette|fromage|œuf|carotte|tomate|champignon|glace|sucette|bonbon|biberon|bébé|squelette|cerveau|cœur|œil|nez|oreille|main|pied|dent|moustache|barbe|arc-en-ciel|éclair|tornade|flocon|vague|feu|cheminée|bouteille|verre|tasse|fourchette|cuillère|casserole|poêle|frigo|aspirateur|balai|poubelle|ambulance|pompier|hôpital|école|drapeau|globe|planète|télescope|astronaute|ninja|zombie|vampire|momie|citrouille|toile d'araignée|chauve-souris|luge|kangourou|koala|panda|zèbre|flamant rose|perroquet|paon|dauphin|crabe|méduse|étoile de mer|coquillage|ver de terre|fourmi|coccinelle|moustique|hérisson|renard|loup|écureuil|castor|chameau|hippopotame|rhinocéros|gorille|taupe|sirène|extraterrestre|clown|magicien|nid|œuf au plat|tartine|pop-corn|ananas|pastèque|cerise|raisin|citron|fraise|poire|noix de coco|maïs|brocoli|saucisse|spaghetti|gaufre|crêpe|bulle|savon|serviette|parasol|seau|château de sable|cerf-volant|toboggan|balançoire|manège|cirque|bowling|dé|puzzle|poupée|peluche|yo-yo|toupie`.split('|');
+const WORDS_CLASSIQUE = `chat|chien|maison|soleil|voiture|arbre|pomme|banane|avion|bateau|train|vélo|fusée|étoile|lune|nuage|parapluie|fleur|papillon|abeille|araignée|serpent|poisson|requin|baleine|pieuvre|tortue|lapin|cheval|vache|cochon|mouton|poule|canard|girafe|éléphant|lion|tigre|singe|ours|pingouin|hibou|grenouille|escargot|crocodile|dinosaure|dragon|licorne|fantôme|sorcière|pirate|chevalier|roi|reine|château|pyramide|volcan|montagne|île|plage|désert|cactus|palmier|sapin|forêt|rivière|pont|phare|moulin|igloo|tente|feu de camp|bonhomme de neige|cadeau|gâteau|bougie|ballon|guitare|piano|tambour|trompette|micro|lunettes|montre|horloge|réveil|lampe|clé|porte|fenêtre|escalier|lit|chaise|table|canapé|baignoire|douche|brosse à dents|peigne|miroir|chaussure|chaussette|chapeau|casquette|écharpe|gant|pantalon|robe|cravate|sac à dos|valise|crayon|stylo|gomme|règle|ciseaux|cahier|livre|tableau|cartable|calculatrice|loupe|marteau|tournevis|scie|échelle|brouette|tracteur|camion|bus|moto|trottinette|skateboard|hélicoptère|sous-marin|parachute|montgolfière|ancre|carte au trésor|coffre|couronne|épée|bouclier|arc|cible|football|basket|tennis|piscine|ski|trophée|médaille|pizza|hamburger|frites|hot-dog|sandwich|croissant|baguette|fromage|œuf|carotte|tomate|champignon|glace|sucette|bonbon|biberon|bébé|squelette|cerveau|cœur|œil|nez|oreille|main|pied|dent|moustache|barbe|arc-en-ciel|éclair|tornade|flocon|vague|feu|cheminée|bouteille|verre|tasse|fourchette|cuillère|casserole|poêle|frigo|aspirateur|balai|poubelle|ambulance|pompier|hôpital|école|drapeau|globe|planète|télescope|astronaute|ninja|zombie|vampire|momie|citrouille|toile d'araignée|chauve-souris|luge|kangourou|koala|panda|zèbre|flamant rose|perroquet|paon|dauphin|crabe|méduse|étoile de mer|coquillage|ver de terre|fourmi|coccinelle|moustique|hérisson|renard|loup|écureuil|castor|chameau|hippopotame|rhinocéros|gorille|taupe|sirène|extraterrestre|clown|magicien|nid|œuf au plat|tartine|pop-corn|ananas|pastèque|cerise|raisin|citron|fraise|poire|noix de coco|maïs|brocoli|saucisse|spaghetti|gaufre|crêpe|bulle|savon|serviette|parasol|seau|château de sable|cerf-volant|toboggan|balançoire|manège|cirque|bowling|dé|puzzle|poupée|peluche|yo-yo|toupie|abricot|aigle|aiguille|aimant|alligator|allumette|ampoule|ange|anneau|antilope|aquarium|araignée de mer|arbre de Noël|arche|arrosoir|artichaut|asperge|aspirine|assiette|astéroïde|autruche|aubergine|avocat|baleine bleue|balle|banc|bandage|banquise|barbe à papa|barque|barrière|bavoir|bébé phoque|bélier|béquille|berceau|beurre|biche|bijou|billard|biscuit|bison|blaireau|bob|bol|bombe de peinture|bonnet|botte|bouche|boucle d'oreille|bouée|bougeoir|boulangerie|boule de neige|boule de bowling|bouquet|boussole|bouton|boxeur|bracelet|branche|bretelles|brioche|brosse|brouillard|bûche|buisson|bureau|but de foot|cabane|cacahuète|cactus en pot|cadenas|cafetière|cage|caillou|calendrier|caméléon|camping-car|canne à pêche|canoë|capitaine|caravane|cardinal|carrousel|carte postale|casse-noisette|castagnettes|cathédrale|ceinture|céleri|cendrier de plage|cercueil de vampire|cerf|chaîne|chalet|chameau à deux bosses|champ de blé|chandelier|chapeau de cow-boy|chapeau de magicien|chariot|charrette|chasse-neige|chaton|chaudron|chef cuisinier|chemise|chenille|chèvre|chiot|chips|chocolat chaud|chouette|chou-fleur|chronomètre|cigale|cigogne|cinéma|cintre|citrouille sculptée|clarinette|clocher|clown triste|cochon d'Inde|cocotte-minute|coffre-fort|colibri|collier|colombe|comète|concombre|confiture|coq|corbeau|corde à sauter|cornemuse|cornet de glace|cornichon|costume|cow-boy|crayon de couleur|crêperie|crevette|cupcake|cyclope|cygne|dalmatien|dauphin sauteur|dé à coudre|dentifrice|dentiste|détective|diamant|diligence|dindon|dirigeable|disque|doigt|domino|donut|dragon chinois|dromadaire|écharde|éclair au chocolat|éclipse|écluse|écouteurs|écran de cinéma|écureuil volant|égout|élan|enveloppe|épi de maïs|épouvantail|escargot géant|espion|essuie-glace|étagère|étang|éventail|évier|faucon|fauteuil|fée|fer à repasser|ferme|fermeture éclair|feu d'artifice|feuille|ficelle|filet de pêche|flamme|flèche|flûte|foin|fontaine|forêt tropicale|fouet|four à pizza|fourche|framboise|frelon|fronde|fusil à eau|galaxie|gant de boxe|garage|gaufrier|gazelle|gâteau d'anniversaire|géant|genou|gilet de sauvetage|girouette|glaçon|globe terrestre|gobelet|golf|gondole|gorille en colère|goutte d'eau|grenier|grille-pain|grue|guêpe|guirlande|hache|hamac|hamster|haricot|harpe|hélice|herbe|hippocampe|homard|hot-dog géant|hôtel|huître|iceberg|iguane|immeuble|insecte|jacuzzi|jaguar|jambon|jardin|jardinier|jeu vidéo|jongleur|journal|judo|jumelles|jupe|kayak|ketchup|kiwi|lama|lampadaire|lance|lanterne|lapin de Pâques|larme|lasso|lave-vaisselle|lavabo|légo|lézard|libellule|lierre|limace|lion de mer|lit superposé|livre ouvert|logo|loup-garou|lutin|machine à laver|maillot de bain|maison hantée|mammouth|mangue|maquillage|marelle|marionnette|marmotte|masque|matelas|médecin|melon|menton|mer|météorite|métro|meule de foin|micro-ondes|miel|mille-pattes|mitaines|mixeur|moineau|mouche|mouchoir|mouette|moufle|mur|muscle|musée|navet|neige|nénuphar|niche|noisette|nombril|nouille|nuage de pluie|oasis|oie|oignon|olive|ombre|ombrelle|ongle|orage|orange|orchestre|ordinateur portable|oreiller|orque|os|otarie|ouragan|ours polaire|ouvre-boîte|paille|pain|palette de peintre|pancarte|panier|panier de basket|pansement|paon qui fait la roue|papier toilette|paquebot|parc|patin à glace|patin à roulettes|pâtes|patte|pédale|peigne à poux|peinture|pélican|pelle|pendule|perceuse|perle|pétale|pétrolier|phoque|photo|pied de biche|piège à souris|pierre|pigeon|pile de livres|pince à linge|pingouin sur la glace|pique-nique|pistolet à eau|placard|plongeur|plume|pneu|poêle à frire|point d'interrogation|poireau|poisson rouge|poivron|policier|pomme de pin|pomme de terre|pompe à vélo|porc-épic|portail|porte-clés|portefeuille|poste de télévision|pot de fleurs|potion magique|poubelle verte|poulpe|poussette|prince|princesse|prison|puits|pull|punaise|quai de gare|queue de cheval|radeau|radiateur|radis|raquette|rat|râteau|raton laveur|renne|requin-marteau|restaurant|rideau|robinet|robot cuisinier|roller|rose|roue de vélo|rouge-gorge|rouleau|ruche|rugby|sable|sablier|sabre|salade|salopette|sandale|sanglier|sapin de Noël|sardine|satellite|saumon|sauterelle|saxophone|scarabée|scorpion|seau de plage|sel|serre|shampoing|short|sifflet|signe de la paix|singe sur une liane|sirop|skieur|smoking|soucoupe volante|soupe|sourire|souris|spatule|stade|statue|statue de la Liberté|steak|stylo plume|sumo|super-héros|surfeur|table de ping-pong|tableau noir|tablier|tabouret|taille-crayon|tambourin|tapis|tapis volant|tarte|tasse de thé|taureau|taxi|téléphérique|téléphone|télévision|tempête|tennis de table|terrain de foot|tête|théière|thermos|ticket|tiroir|toast|toboggan aquatique|toit|tomate cerise|tonneau|torche|tortue ninja|toucan|tour Eiffel|tournesol|tracteur rouge|traîneau|trampoline|trapèze|trèfle|triangle|tricycle|trident|troll|trompe d'éléphant|trou noir|tuba|tuile|tulipe|tunnel|tutu|valise à roulettes|vase|vautour|ventilateur|ver luisant|vernis|vitrail|voile|voilier|volant|wagon|yaourt|yéti|zèbre au galop|zip|zoo`.split('|');
 
-const WORDS_TECHNO = `engrenage|poulie|courroie|moteur|pile|interrupteur|ampoule|capteur|robot|éolienne|panneau solaire|barrage|imprimante 3D|clé USB|câble|prise électrique|multimètre|vis|écrou|ressort|levier|roue|piston|batterie|antenne|satellite|drone|circuit|ordinateur|souris|clavier|écran|casque|manette|serveur|smartphone|tablette|perceuse|pince|équerre|compas|ventilateur|thermomètre|aimant|boussole|ascenseur|grue|pelleteuse|voiture électrique|feu tricolore|code-barres|cadenas|disque dur|haut-parleur|webcam|imprimante|laser|loupe|microscope|radiateur|chaudière|fusible|pylône|centrale nucléaire|barrière automatique|portail|caméra|thermostat|lave-linge|four|micro-ondes|grille-pain|bouilloire|trottinette électrique|vélo électrique|panneau|carte mère|processeur|réseau|wifi`.split('|');
+const WORDS_TECHNO = `engrenage|poulie|courroie|moteur|pile|interrupteur|ampoule|capteur|robot|éolienne|panneau solaire|barrage|imprimante 3D|clé USB|câble|prise électrique|multimètre|vis|écrou|ressort|levier|roue|piston|batterie|antenne|satellite|drone|circuit|ordinateur|souris|clavier|écran|casque|manette|serveur|smartphone|tablette|perceuse|pince|équerre|compas|ventilateur|thermomètre|aimant|boussole|ascenseur|grue|pelleteuse|voiture électrique|feu tricolore|code-barres|cadenas|disque dur|haut-parleur|webcam|imprimante|laser|loupe|microscope|radiateur|chaudière|fusible|pylône|centrale nucléaire|barrière automatique|portail|caméra|thermostat|lave-linge|four|micro-ondes|grille-pain|bouilloire|trottinette électrique|vélo électrique|panneau|carte mère|processeur|réseau|wifi|accumulateur|aileron|alarme|alternateur|amortisseur|ampèremètre|ampoule LED|antivol|arbre à cames|aspirateur robot|autocuiseur|badge|balance|barrette mémoire|bielle|boîte de vitesses|borne de recharge|bouton poussoir|brosse à dents électrique|buzzer|câble HDMI|calculatrice scientifique|caméra de surveillance|capteur de lumière|capteur de mouvement|carte Arduino|carte SIM|casque VR|chaîne de vélo|chargeur|charnière|châssis|chronomètre|clé à molette|clé Allen|climatiseur|compteur électrique|console de jeux|convoyeur|crémaillère|cric|détecteur de fumée|diode|disjoncteur|domotique|écran tactile|électroaimant|enceinte connectée|enrouleur|étau|fer à souder|fibre optique|frein à disque|gyrophare|hélice de bateau|horloge connectée|hotte|hydrolienne|interphone|jauge|joystick|lampe de poche|lecteur de carte|lime|limiteur de vitesse|loquet|machine à café|manivelle|marteau-piqueur|mètre ruban|micro-contrôleur|mixeur|montre connectée|moteur électrique|niveau à bulle|oscilloscope|pédalier|pied à coulisse|pignon|pince coupante|plaque de cuisson|pompe|potentiomètre|presse|projecteur|prothèse|radar|rail|réacteur|régulateur|relais|réservoir|résistance|rivet|roulement à billes|routeur|scanner|scie sauteuse|sèche-cheveux|serrure|servomoteur|sonde|soufflerie|station météo|switch réseau|télécommande|téléphone fixe|tournevis électrique|transformateur|treuil|trottinette pliante|tuyau|turbine|vanne|vérin|visseuse|voiture autonome|voyant|wagonnet|webcam HD`.split('|');
+const WORDS_COLLEGE = `cantine|cour de récré|préau|casier|carnet de correspondance|bulletin|emploi du temps|sonnerie|tableau blanc|vidéoprojecteur|trousse|compas|rapporteur|surligneur|feutre|colle|scotch|agenda|classeur|copie double|interro surprise|dictée|carte de France|globe|microscope|bécher|éprouvette|squelette de SVT|ballon de basket|but de handball|tapis de gym|chronomètre de sport|vestiaire|survêtement|baskets|gourde|sac de sport|CDI|bibliothécaire|principal|CPE|surveillant|infirmerie|bus scolaire|vélo du collège|parking à vélos|portail du collège|plateau-repas|frites de la cantine|file d'attente|voyage scolaire|sortie scolaire|kermesse|photo de classe|conseil de classe|brevet|stylo quatre couleurs|calculatrice|équerre|gomme mie de pain|ciseaux à bout rond|tube de colle|cahier de brouillon|feuille à carreaux|bonnet d'âne|craie|éponge du tableau|horloge de la classe|radiateur de la classe|fenêtre de la classe|plante verte|poubelle de tri|table de ping-pong|banc de la cour|panier de basket|terrain de foot|chorale|flûte à bec|palette de peinture|pinceau|pâte à modeler|maquette|robot de techno|imprimante 3D du collège|ordinateur de la salle info|casque audio|clé USB|tablette|projet de techno`.split('|');
+const WORDS_ACTIONS = `dormir|nager|courir|sauter|danser|chanter|pleurer|rire|éternuer|bâiller|manger une glace|se brosser les dents|faire du vélo|faire du ski|jongler|pêcher|plonger|grimper|tomber|glisser|lancer une balle|tirer à l'arc|faire un selfie|lire un livre|écrire une lettre|peindre un mur|tondre la pelouse|arroser les fleurs|faire la vaisselle|repasser|cuisiner|faire un gâteau|souffler les bougies|ouvrir un cadeau|se maquiller|se coiffer|marcher sur un fil|faire du surf|faire du skate|conduire|voler|ramer|patiner|boxer|courir après le bus|lever des haltères|faire une roue|faire le poirier|méditer|applaudir|chuchoter|crier|se cacher|chercher un trésor|faire un bonhomme de neige|construire un château de sable|planter un arbre|traire une vache|promener le chien|nourrir les poissons|monter à cheval|escalader une montagne|sauter en parachute|faire de la luge|jouer aux cartes|jouer du piano|faire un câlin|dire au revoir|se réveiller|prendre une douche|éteindre un feu|réparer une voiture|visser|scier une planche|marteler un clou|souder|programmer un robot|tricoter|coudre|faire du yoga|tirer un penalty|marquer un panier|servir au tennis`.split('|');
 
 const QUIZ_CATS = {
   geo:'Géographie', hist:'Histoire', sci:'Sciences', tech:'Technologie',
@@ -1481,10 +1518,10 @@ GAMES.croquis = {
     { k: 'max', label: 'Dessinateurs', opts: [['all', 'Tout le monde'], [5, '5 au hasard'], [8, '8 au hasard'], [10, '10 au hasard']], def: 'all' },
     { k: 'rounds', label: 'Tours', opts: [[1, '1'], [2, '2'], [3, '3']], def: 1 },
     { k: 'time', label: 'Temps de dessin', opts: [[60, '60 s'], [80, '80 s'], [100, '100 s'], [120, '120 s']], def: 80 },
-    { k: 'theme', label: 'Mots', opts: [['mix', 'Mélange'], ['classique', 'Classiques'], ['techno', 'Techno']], def: 'mix' }
+    { k: 'theme', label: 'Mots', opts: [['mix', 'Mélange'], ['classique', 'Classiques'], ['techno', 'Techno'], ['college', 'Collège'], ['actions', 'Actions']], def: 'mix' }
   ],
   create(ids, set, ctx) {
-    const pool = set.theme === 'techno' ? WORDS_TECHNO : set.theme === 'classique' ? WORDS_CLASSIQUE : WORDS_CLASSIQUE.concat(WORDS_TECHNO);
+    const pool = ({ techno: WORDS_TECHNO, classique: WORDS_CLASSIQUE, college: WORDS_COLLEGE, actions: WORDS_ACTIONS })[set.theme] || [...new Set(WORDS_CLASSIQUE.concat(WORDS_TECHNO, WORDS_COLLEGE, WORDS_ACTIONS))];
     const gs = { ids: ids.slice(), order: ids.slice(), set, pool: shuffle(pool), round: 1, ti: -1, t: 0, scores: Object.fromEntries(ids.map(i => [i, 0])), chat: [], mid: 0, ops: [], byId: {}, lastMsg: {}, mute: {},
       turnsMax: set.max === 'all' ? Infinity : set.max };
     this.next(gs, ctx);
@@ -2017,10 +2054,61 @@ const Dict = {
     return this.p;
   }
 };
+const BOMB_SVG = `<svg viewBox="0 0 200 200" aria-hidden="true">
+  <defs>
+    <radialGradient id="bbG" cx="36%" cy="32%" r="75%"><stop offset="0" id="bbG0" stop-color="#7d89ad"/><stop offset=".55" id="bbG1" stop-color="#2b3350"/><stop offset="1" id="bbG2" stop-color="#0d1222"/></radialGradient>
+    <radialGradient id="bbGlow" cx="50%" cy="50%" r="50%"><stop offset=".55" stop-color="#ff3b1f" stop-opacity=".55"/><stop offset="1" stop-color="#ff3b1f" stop-opacity="0"/></radialGradient>
+  </defs>
+  <circle id="bbHalo" cx="95" cy="115" r="96" fill="url(#bbGlow)" opacity="0"/>
+  <ellipse cx="95" cy="190" rx="58" ry="7" fill="#000" opacity=".18"/>
+  <path d="M130 52 C 150 34, 150 14, 170 14 S 192 30, 186 6" fill="none" stroke="#3a3326" stroke-width="5" stroke-linecap="round" stroke-dasharray="3 5" opacity=".45"/>
+  <path id="bbFuse" d="M130 52 C 150 34, 150 14, 170 14 S 192 30, 186 6" fill="none" stroke="#b08a4a" stroke-width="6" stroke-linecap="round"/>
+  <path id="bbFuse2" d="M130 52 C 150 34, 150 14, 170 14 S 192 30, 186 6" fill="none" stroke="#e2c28a" stroke-width="2" stroke-linecap="round" opacity=".8"/>
+  <circle cx="95" cy="115" r="72" fill="url(#bbG)" stroke="#000" stroke-width="4"/>
+  <rect x="113" y="44" width="30" height="24" rx="4" transform="rotate(42 128 56)" fill="#59617a" stroke="#000" stroke-width="4"/>
+  <ellipse cx="66" cy="80" rx="20" ry="11" transform="rotate(-35 66 80)" fill="#fff" opacity=".28"/>
+  <circle cx="54" cy="96" r="5" fill="#fff" opacity=".22"/>
+  <g id="bbSpark">
+    <circle r="13" fill="#ffb21f" opacity=".45"><animate attributeName="r" values="9;15;9" dur=".3s" repeatCount="indefinite"/></circle>
+    <path d="M0 -14 L3 -3 L14 0 L3 3 L0 14 L-3 3 L-14 0 L-3 -3 Z" fill="#ffe14d" stroke="#ff7a00" stroke-width="1.5"><animateTransform attributeName="transform" type="rotate" from="0" to="360" dur=".6s" repeatCount="indefinite"/></path>
+    <circle r="4" fill="#fff"/>
+  </g>
+</svg>`;
+const BB = { nextTick: 0 };
+function bbMix(a, b, t) { const p = x => [1, 3, 5].map(i => parseInt(x.slice(i, i + 2), 16)); const A = p(a), B = p(b); return '#' + A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, '0')).join(''); }
+function bbLoop() {
+  requestAnimationFrame(bbLoop);
+  const b = document.getElementById('bbBomb'), f = document.getElementById('bbFuse');
+  if (!b || !f) return;
+  const v = S.gv || {};
+  let frac = 1;
+  if (v.phase === 'play' && S.tEnd) frac = Math.max(0, Math.min(1, (S.tEnd - Date.now()) / (S.tDur || 1)));
+  else if (v.phase === 'boom') frac = 0;
+  const heat = 1 - frac, h = heat * heat;
+  const L = f.getTotalLength(), vis = L * frac;
+  for (const id of ['bbFuse', 'bbFuse2']) document.getElementById(id).style.strokeDasharray = `${vis.toFixed(1)} ${L.toFixed(0)}`;
+  const pt = f.getPointAtLength(Math.max(0.01, vis));
+  const sp = document.getElementById('bbSpark');
+  sp.setAttribute('transform', `translate(${pt.x.toFixed(1)} ${pt.y.toFixed(1)})`);
+  sp.style.display = v.phase === 'play' ? '' : 'none';
+  document.getElementById('bbG0').setAttribute('stop-color', bbMix('#7d89ad', '#ff8a6b', h));
+  document.getElementById('bbG1').setAttribute('stop-color', bbMix('#2b3350', '#d11f1f', h));
+  document.getElementById('bbG2').setAttribute('stop-color', bbMix('#0d1222', '#5c0505', h));
+  const halo = document.getElementById('bbHalo');
+  const pulse = frac < .3 ? .5 + .5 * Math.sin(Date.now() / (60 + 200 * frac)) : 1;
+  halo.setAttribute('opacity', (h * pulse).toFixed(2));
+  b.style.setProperty('--shk', (frac < .4 && v.phase === 'play' ? (0.4 - frac) * 10 : 0).toFixed(2) + 'px');
+  if (v.phase === 'play' && S.tEnd && Date.now() >= BB.nextTick) {
+    BB.nextTick = Date.now() + 140 + 760 * frac;
+    beep(frac < .25 ? 1400 : 1000, .035, 'square', .015 + .03 * heat);
+  }
+}
+requestAnimationFrame(bbLoop);
+
 GAMES.bombe = {
   name: 'Syllabombe', color: '#c2410c', min: 1,
   desc: 'Trouve un mot avec la syllabe avant l’explosion.',
-  rules: 'À ton tour, tape un mot qui contient la syllabe. La bombe explose au hasard : ne la garde pas ! Utilise toutes les lettres pour gagner une vie.',
+  rules: 'À ton tour, tape un mot qui contient la syllabe. La mèche brûle : la bombe rougit et le tic-tac accélère. Quand la flamme touche la bombe, elle explose. Utilise toutes les lettres pour gagner une vie.',
   settings: [
     { k: 'lives', label: 'Vies', opts: [[1, '1'], [2, '2'], [3, '3']], def: 2 },
     { k: 'diff', label: 'Syllabes', opts: [['facile', 'Faciles'], ['moyen', 'Moyennes'], ['difficile', 'Difficiles']], def: 'facile' },
@@ -2032,7 +2120,7 @@ GAMES.bombe = {
     Dict.load().then(() => { if (Host.gs !== gs) return; this.begin(gs); ctx.dirty(); }).catch(() => { gs.phase = 'error'; ctx.dirty(); });
     return gs;
   },
-  begin(gs) { gs.cur = gs.order[0]; this.newSyl(gs); gs.bombEnd = Date.now() + this.fuse(gs) + 1500; gs.phase = 'play'; gs.t++; },
+  begin(gs) { gs.cur = gs.order[0]; this.newSyl(gs); gs.bombEnd = Date.now() + this.fuse(gs) + 1500; gs.fuseTot = gs.bombEnd - Date.now(); gs.phase = 'play'; gs.t++; },
   est(set, n) { return (n * set.lives * 13 + 20) / 60; },
   fuse(gs) { const [a, b] = { courte: [6, 11], normale: [9, 17], longue: [13, 24] }[gs.set.fuse]; return (a + Math.random() * (b - a)) * 1000; },
   newSyl(gs) { const L = SYL[gs.set.diff]; let s; do s = pick(L); while (s === gs.syl && L.length > 1); gs.syl = s; },
@@ -2079,13 +2167,13 @@ GAMES.bombe = {
         ctx.finish(gs, gs.scores); return true;
       }
       gs.cur = gs.alive[gs.lastBoom] ? this.nextAlive(gs, gs.lastBoom) : this.nextAlive(gs, gs.lastBoom);
-      this.newSyl(gs); gs.bombEnd = now + this.fuse(gs); gs.phase = 'play'; gs.t++; return true;
+      this.newSyl(gs); gs.bombEnd = now + this.fuse(gs); gs.fuseTot = gs.bombEnd - now; gs.phase = 'play'; gs.t++; return true;
     }
     return false;
   },
   view(gs, pid) {
     return { phase: gs.phase, syl: gs.syl, cur: gs.cur, t: gs.t, maxL: gs.set.lives, last: gs.last,
-      order: gs.order.map(id => ({ id, l: gs.lives[id], a: gs.alive[id] })), my: gs.lets[pid] || '', used: gs.used.size };
+      order: gs.order.map(id => ({ id, l: gs.lives[id], a: gs.alive[id] })), my: gs.lets[pid] || '', used: gs.used.size, end: gs.phase === 'play' ? gs.bombEnd : 0, dur: gs.fuseTot || 1 };
   },
   onEv(e) {
     if (e.k === 'ty') { const el = $('#ty-' + CSS.escape(e.id)); if (el) el.textContent = e.x; }
@@ -2101,7 +2189,7 @@ GAMES.bombe = {
     }
     scr('bb', `
       <div class="ghead"><h2 class="grow">Syllabombe</h2><span class="muted" id="bbUsed"></span></div>
-      <div class="bomb" id="bbBomb"><div class="fuse"></div><div class="spark"></div><div class="body"><span class="syl" id="bbSyl"></span></div></div>
+      <div class="bomb" id="bbBomb"><div class="bwrap">${BOMB_SVG}<span class="syl" id="bbSyl"></span></div></div>
       <div class="center muted" id="bbLast" style="min-height:1.4em;margin-top:6px"></div>
       <div class="ring" id="bbRing"></div>
       <div class="card col" style="max-width:560px;margin:0 auto" id="bbCard">
