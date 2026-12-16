@@ -226,6 +226,12 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .tblwrap{overflow-x:auto}
 
 /* imposteur / prefs / chaine */
+.secret{position:relative;display:inline-block;transition:color .15s}
+.secret.hid{color:transparent!important;text-shadow:none!important;background-image:repeating-linear-gradient(45deg,rgba(29,39,71,.18) 0 6px,rgba(29,39,71,.06) 6px 12px);border-radius:8px;cursor:help;-webkit-user-select:none;user-select:none}
+.secret.hid::after{content:'Survole pour voir';position:absolute;inset:0;display:grid;place-items:center;color:var(--ink);font:700 .8rem/1.1 var(--f-body,system-ui);letter-spacing:0;text-transform:none;white-space:nowrap;pointer-events:none}
+@media (hover:none){.secret.hid::after{content:'Appuie pour voir'}}
+.secret.hid:hover,.secret.hid:active{color:inherit!important;background-image:none}
+.secret.hid:hover::after,.secret.hid:active::after{content:none}
 .myword{font-family:var(--f-display);font-weight:800;font-size:clamp(2rem,7vw,3.2rem);text-align:center;background:var(--yellow);border:3px solid var(--ink);border-radius:16px;padding:6px 18px;display:inline-block;transform:rotate(-2deg);box-shadow:var(--sh)}
 .vlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(160px,100%),1fr));gap:8px}
 .vp{border:2px solid var(--ink);border-radius:14px;background:#fff;padding:10px;display:flex;flex-direction:column;gap:6px;text-align:left;cursor:default}
@@ -953,6 +959,20 @@ setInterval(() => {
   for (const e of $$('[data-tbar]')) e.style.width = (S.tDur ? Math.min(100, rem / S.tDur * 100) : 0) + '%';
   if (S.auto && rem < 600) { const f = S.auto; S.auto = null; f(); }
 }, 100);
+/* anti-triche : un mot secret reste lisible 3 s, puis se masque (survol ou appui pour le revoir) */
+const SECRET_MS = 3000, secretSeen = new Map();
+function secret(text, key) { return `<span class="secret" data-sk="${esc(String(key))}">${esc(text)}</span>`; }
+function secretTick() {
+  const now = Date.now();
+  for (const e of $$('.secret[data-sk]')) {
+    const k = e.dataset.sk;
+    if (!secretSeen.has(k)) secretSeen.set(k, now);
+    const hid = now - secretSeen.get(k) > SECRET_MS;
+    if (e.classList.contains('hid') !== hid) e.classList.toggle('hid', hid);
+  }
+  if (secretSeen.size > 200) secretSeen.clear();
+}
+setInterval(secretTick, 150);
 const timerEl = () => `<div class="timer" data-timer></div>`;
 const tbarEl = () => `<div class="tbar"><i data-tbar></i></div>`;
 function settingsOf(def, opts) { return opts; }
@@ -1676,11 +1696,12 @@ GAMES.croquis = {
     const mk = $('#cqMask');
     const mtxt = v.word ? v.word : v.mask ? v.mask.replace(/ /g, '  ') : '';
     const mcount = v.mask ? [...v.mask].filter(c => c === '_' || /[a-zà-ÿ]/i.test(c)).length : 0;
-    mk.innerHTML = v.phase === 'choose' ? '<span class="muted" style="letter-spacing:0;font-size:1.1rem">Choix du mot…</span>' : esc(mtxt) + (v.mask ? `<small>${mcount} lettres</small>` : '');
+    const mhtml = v.phase === 'choose' ? '<span class="muted" style="letter-spacing:0;font-size:1.1rem">Choix du mot…</span>' : (v.word && v.phase !== 'reveal' ? secret(mtxt, 'cq' + v.t + mtxt) : esc(mtxt)) + (v.mask ? `<small>${mcount} lettres</small>` : '');
+    if (mk.dataset.h !== mhtml) { mk.dataset.h = mhtml; mk.innerHTML = mhtml; secretTick(); }
     const ov = $('#cqOver');
     let oh = '', ok = v.phase + (v.choices ? 'c' : '');
     if (v.phase === 'choose') {
-      oh = v.me ? `<div><h3>Choisis ton mot</h3><div class="wordpick">${v.choices.map((w, i) => `<button class="btn big warn" data-act="cq-pick" data-i="${i}">${esc(w)}</button>`).join('')}</div></div>`
+      oh = v.me ? `<div><h3>Choisis ton mot</h3><div class="wordpick">${v.choices.map((w, i) => `<button class="btn big warn" data-act="cq-pick" data-i="${i}">${secret(w, 'cqc' + v.t + i + w)}</button>`).join('')}</div></div>`
         : `<div>${avatar(pl(v.drawer), 'lg')}<h3 style="margin-top:8px" class="dots">${pnm(v.drawer)} choisit un mot</h3></div>`;
     } else if (v.phase === 'reveal') {
       const tp = Object.entries(v.turnPts || {}).sort((a, b) => b[1] - a[1]);
@@ -2525,7 +2546,7 @@ GAMES.imposteur = {
   render(v) {
     scr('imp-' + v.round + v.phase, `
       <div class="ghead"><span class="tag">Tour ${v.round}/${v.maxr}</span><h2 class="grow">${(S.screen ? { clue: 'Les indices du tour', vote: 'Qui est l’imposteur ?', out: 'Verdict' } : { clue: 'Donne un indice', vote: 'Qui est l’imposteur ?', out: 'Verdict' })[v.phase]}</h2>${v.phase !== 'out' ? timerEl() : ''}</div>
-      ${S.screen ? '' : `<div class="center" style="margin:6px 0 4px"><span class="label">Ton mot secret</span><br><span class="myword">${esc(v.word)}</span></div>`}
+      ${S.screen ? '' : `<div class="center" style="margin:6px 0 4px"><span class="label">Ton mot secret</span><br><span class="myword">${secret(v.word, 'imp' + v.round + v.word)}</span></div>`}
       <p class="center muted" style="margin:10px 0 16px">${S.screen ? '' : 'Tu ne sais pas si tu es l’imposteur. '}${v.nimp > 1 ? v.nimp + ' imposteurs cette partie.' : '1 imposteur cette partie.'}</p>
       <div id="impZone" style="max-width:640px;margin:0 auto 16px"></div>
       <div class="vlist" id="impList"></div>`);
