@@ -959,8 +959,8 @@ setInterval(() => {
   for (const e of $$('[data-tbar]')) e.style.width = (S.tDur ? Math.min(100, rem / S.tDur * 100) : 0) + '%';
   if (S.auto && rem < 600) { const f = S.auto; S.auto = null; f(); }
 }, 100);
-/* anti-triche : un mot secret reste lisible 3 s, puis se masque (survol ou appui pour le revoir) */
-const SECRET_MS = 3000, secretSeen = new Map();
+/* anti-triche : un mot secret reste lisible 1,5 s, puis se masque (survol ou appui pour le revoir) */
+const SECRET_MS = 1500, secretSeen = new Map();
 function secret(text, key) { return `<span class="secret" data-sk="${esc(String(key))}">${esc(text)}</span>`; }
 function secretTick() {
   const now = Date.now();
